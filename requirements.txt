@@ -1,0 +1,48 @@
+# ============================================================
+# Financial RAG Platform — Python Dependencies
+# ============================================================
+
+# --- Core Framework ---
+fastapi>=0.104.0,<1.0.0
+uvicorn[standard]>=0.24.0,<1.0.0
+python-multipart>=0.0.6
+pydantic>=2.5.0,<3.0.0
+pydantic-settings>=2.1.0,<3.0.0
+python-dotenv>=1.0.0,<2.0.0
+
+# --- LangChain ---
+langchain>=0.3.0,<1.0.0
+langchain-community>=0.3.0,<1.0.0
+langchain-core>=0.3.0,<1.0.0
+langchain-text-splitters>=0.3.0,<1.0.0
+
+# --- Vector Database ---
+chromadb>=0.5.0,<1.0.0
+
+# --- Document Parsing ---
+llama-parse>=0.5.0
+llama-index-core>=0.11.0
+PyPDF2>=3.0.0
+pdfplumber>=0.10.0
+
+# --- Embeddings & Reranking ---
+sentence-transformers>=3.0.0,<4.0.0
+rank-bm25>=0.2.2,<1.0.0
+
+# --- LLM Providers ---
+langchain-ollama>=0.2.0
+huggingface-hub>=0.25.0,<1.0.0
+langchain-google-genai>=1.0.0
+
+# --- Frontend ---
+streamlit>=1.38.0,<2.0.0
+requests>=2.31.0,<3.0.0
+
+# --- Testing ---
+pytest>=7.4.0,<9.0.0
+pytest-asyncio>=0.23.0,<1.0.0
+httpx>=0.25.0,<1.0.0
+
+# --- Utilities ---
+aiofiles>=23.2.0,<25.0.0
+tenacity>=8.2.0,<10.0.0
