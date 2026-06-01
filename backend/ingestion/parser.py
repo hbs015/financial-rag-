@@ -18,6 +18,22 @@ from backend.logging_config import get_logger
 
 logger = get_logger(__name__)
 
+# Placeholder values from .env.example — treated as "not configured"
+_PLACEHOLDER_KEY_MARKERS = (
+    "your_key_here",
+    "your_token_here",
+    "changeme",
+    "xxx",
+)
+
+
+def _is_real_api_key(key: Optional[str]) -> bool:
+    """Return True if the key looks like a real credential, not a template."""
+    if not key or not key.strip():
+        return False
+    lowered = key.strip().lower()
+    return not any(marker in lowered for marker in _PLACEHOLDER_KEY_MARKERS)
+
 
 class ParsedDocument:
     """Represents a parsed document page with text and metadata."""
@@ -54,36 +70,47 @@ class DocumentParser:
 
     def _init_parser(self) -> None:
         """Initialize LlamaParse if API key is available."""
-        if self.settings.llama_cloud_api_key:
-            try:
-                from llama_parse import LlamaParse
-                import os
-
-                base_url = os.environ.get("LLAMA_CLOUD_BASE_URL")
-                llama_kwargs = {"base_url": base_url} if base_url else {}
-
-                self._llama_parser = LlamaParse(
-                    api_key=self.settings.llama_cloud_api_key,
-                    result_type="markdown",
-                    verbose=False,
-                    language="en",
-                    **llama_kwargs,
-                    system_prompt=(
-                        "This is a financial document. "
-                        "Preserve all tables, numbers, and financial metrics accurately. "
-                        "Maintain the structure of balance sheets, income statements, "
-                        "and cash flow statements."
-                    ),
+        api_key = self.settings.llama_cloud_api_key
+        if not _is_real_api_key(api_key):
+            if api_key:
+                logger.warning(
+                    "LLAMA_CLOUD_API_KEY looks like a placeholder. "
+                    "Replace it with a real key from https://cloud.llamaindex.ai/ "
+                    "Using fallback PDF parser."
                 )
-                logger.info("LlamaParse initialized successfully")
-            except Exception as e:
-                logger.warning(f"Failed to initialize LlamaParse: {e}. Using fallback parser.")
-                self._llama_parser = None
-        else:
-            logger.info(
-                "LLAMA_CLOUD_API_KEY not set. Using fallback PDF parser. "
-                "Set the key in .env for better parsing quality."
+            else:
+                logger.info(
+                    "LLAMA_CLOUD_API_KEY not set. Using fallback PDF parser. "
+                    "Set the key in .env for better parsing quality."
+                )
+            return
+
+        try:
+            from llama_parse import LlamaParse
+
+            base_url = self.settings.llama_cloud_base_url
+            llama_kwargs = {"base_url": base_url} if base_url else {}
+
+            self._llama_parser = LlamaParse(
+                api_key=api_key,
+                result_type="markdown",
+                verbose=False,
+                language="en",
+                **llama_kwargs,
+                system_prompt=(
+                    "Extract all text from this document accurately. "
+                    "Preserve tables as markdown with headers and rows. "
+                    "Keep numbers, dates, labels, and layout faithful to the source. "
+                    "Do not summarize or omit rows from tables."
+                ),
             )
+            logger.info(
+                "LlamaParse initialized successfully"
+                + (f" (base_url={base_url})" if base_url else "")
+            )
+        except Exception as e:
+            logger.warning(f"Failed to initialize LlamaParse: {e}. Using fallback parser.")
+            self._llama_parser = None
 
     def _generate_document_id(self, filename: str, content_bytes: bytes) -> str:
         """Generate a deterministic document ID from filename and content hash."""
@@ -180,27 +207,28 @@ class DocumentParser:
         document_id: str,
     ) -> list[ParsedDocument]:
         """
-        Fallback parser using PyPDF2-style page extraction.
-
-        This is used when LlamaParse is unavailable. It provides basic
-        text extraction without advanced table preservation.
+        Fallback parser: pdfplumber (tables as markdown) when available,
+        otherwise PyPDF2 plain text extraction.
         """
         try:
-            # Try PyPDF2 first
+            parser_name = ""
+            pdf = None
+            pages = None
+
+            # Prefer pdfplumber for generic table → markdown extraction
             try:
-                from PyPDF2 import PdfReader
+                import pdfplumber
 
-                reader = PdfReader(str(file_path))
-                pages = reader.pages
-                parser_name = "pypdf2"
+                pdf = pdfplumber.open(str(file_path))
+                pages = pdf.pages
+                parser_name = "pdfplumber"
             except ImportError:
-                # Try pdfplumber as alternative
                 try:
-                    import pdfplumber
+                    from PyPDF2 import PdfReader
 
-                    pdf = pdfplumber.open(str(file_path))
-                    pages = pdf.pages
-                    parser_name = "pdfplumber"
+                    reader = PdfReader(str(file_path))
+                    pages = reader.pages
+                    parser_name = "pypdf2"
                 except ImportError:
                     # Absolute minimal fallback - read raw text
                     logger.warning(
@@ -220,33 +248,44 @@ class DocumentParser:
                         )
                     ]
 
-            parsed_docs: list[ParsedDocument] = []
+            from backend.ingestion.table_text import extract_pdfplumber_page_text
 
-            if parser_name == "pypdf2":
+            parsed_docs: list[ParsedDocument] = []
+            total_pages = len(pages)
+
+            if parser_name == "pdfplumber":
                 for idx, page in enumerate(pages):
-                    text = page.extract_text() or ""
+                    text = extract_pdfplumber_page_text(page)
                     if text.strip():
-                        metadata = {
-                            "source_file": original_filename,
-                            "page": idx + 1,
-                            "document_id": document_id,
-                            "parser": parser_name,
-                            "total_pages": len(pages),
-                        }
-                        parsed_docs.append(ParsedDocument(text=text, metadata=metadata))
-            elif parser_name == "pdfplumber":
-                for idx, page in enumerate(pages):
-                    text = page.extract_text() or ""
-                    if text.strip():
-                        metadata = {
-                            "source_file": original_filename,
-                            "page": idx + 1,
-                            "document_id": document_id,
-                            "parser": parser_name,
-                            "total_pages": len(pdf.pages),
-                        }
-                        parsed_docs.append(ParsedDocument(text=text, metadata=metadata))
+                        parsed_docs.append(
+                            ParsedDocument(
+                                text=text,
+                                metadata={
+                                    "source_file": original_filename,
+                                    "page": idx + 1,
+                                    "document_id": document_id,
+                                    "parser": parser_name,
+                                    "total_pages": total_pages,
+                                },
+                            )
+                        )
                 pdf.close()
+            elif parser_name == "pypdf2":
+                for idx, page in enumerate(pages):
+                    text = page.extract_text() or ""
+                    if text.strip():
+                        parsed_docs.append(
+                            ParsedDocument(
+                                text=text,
+                                metadata={
+                                    "source_file": original_filename,
+                                    "page": idx + 1,
+                                    "document_id": document_id,
+                                    "parser": parser_name,
+                                    "total_pages": total_pages,
+                                },
+                            )
+                        )
 
             # If no text was extracted, create a single empty document
             if not parsed_docs:

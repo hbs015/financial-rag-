@@ -79,7 +79,7 @@ cp .env.example .env
 | `LLM_PROVIDER` | LLM service provider (`ollama`, `huggingface`, or `gemini`) | `ollama` |
 | `GEMINI_API_KEY` | Google AI Studio API Key | *(empty)* |
 | `OLLAMA_BASE_URL` | Base URL of local Ollama instance | `http://localhost:11434` |
-| `OLLAMA_MODEL` | Local LLM model name | `deepseek-coder:latest` |
+| `OLLAMA_MODEL` | Local LLM model name | `qwen2.5:3b` |
 | `HF_API_TOKEN` | Hugging Face Hub token (required if HF provider chosen) | *(empty)* |
 | `HF_MODEL` | Hugging Face model identifier | `meta-llama/Meta-Llama-3-8B-Instruct` |
 | `LLAMA_CLOUD_API_KEY` | LlamaParse API Key (for high-fidelity parsing) | *(empty, uses fallback parser)* |
@@ -106,8 +106,8 @@ cp .env.example .env
 - Ollama installed and running on the host system:
   ```bash
   # Download Ollama: https://ollama.com
-  # Pull the DeepSeek Coder model
-  ollama pull deepseek-coder:latest
+  # Pull the Qwen model
+  ollama pull qwen2.5:3b
   ```
 
 #### 2. Install Dependencies

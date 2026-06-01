@@ -17,17 +17,17 @@ logger = get_logger(__name__)
 
 class TextCleaner:
     """
-    Cleans and normalizes text extracted from financial PDF documents.
+    Cleans and normalizes text extracted from PDF documents.
 
-    Handles common OCR artifacts, encoding issues, and formatting
-    inconsistencies while preserving meaningful structure like tables.
+    Uses conservative rules so tables, numbers, and structure survive
+    for any document type (reports, contracts, manuals, etc.).
     """
 
     # Common header/footer patterns in financial documents
     HEADER_FOOTER_PATTERNS = [
         r"^\s*Page\s+\d+\s*(of\s+\d+)?\s*$",
         r"^\s*-\s*\d+\s*-\s*$",
-        r"^\s*\d+\s*$",  # Standalone page numbers
+        r"^\s*Page\s+\d+\s*$",  # lone page label only (avoid stripping numeric table rows)
         r"^\s*CONFIDENTIAL\s*$",
         r"^\s*DRAFT\s*$",
         r"^\s*©\s*\d{4}.*$",  # Copyright lines
@@ -115,18 +115,15 @@ class TextCleaner:
 
     @staticmethod
     def _clean_ocr_artifacts(text: str) -> str:
-        """Remove common OCR artifacts and noise."""
-        # Remove isolated single characters that are likely OCR noise
-        # (but keep single-char words like "I", "a", numbers)
-        text = re.sub(r"(?<!\w)[^IiaA0-9\s\-\.\,\;\:\!\?](?!\w)", "", text)
-
-        # Remove sequences of special characters (likely OCR garbage)
-        text = re.sub(r"[^\w\s\.\,\;\:\!\?\-\(\)\[\]\{\}\"\'\/\%\$\#\@\&\*\+\=]{4,}", " ", text)
-
-        # Fix broken words (letter-space-letter patterns from bad OCR)
-        # e.g., "r e v e n u e" → "revenue"  (only for long sequences)
+        """Remove obvious OCR garbage without stripping table punctuation."""
+        # Long runs of non-text symbols only (keeps | for markdown tables)
+        text = re.sub(
+            r"[^\w\s\.\,\;\:\!\?\-\(\)\[\]\{\}\"\'\/\%\$\#\@\&\*\+\=\|]{5,}",
+            " ",
+            text,
+        )
+        # Fix broken words: "r e v e n u e" → "revenue" (6 spaced letters)
         text = re.sub(r"\b(\w)\s(\w)\s(\w)\s(\w)\s(\w)\s(\w)\b", r"\1\2\3\4\5\6", text)
-
         return text
 
     def _remove_headers_footers(self, text: str) -> str:

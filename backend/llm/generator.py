@@ -8,9 +8,11 @@ Includes confidence scoring and source extraction.
 from __future__ import annotations
 
 import os
+import re
 from typing import Any, Optional
 
 from backend.config import get_settings
+from backend.llm.financial_extractors import try_structured_financial_answer
 from backend.llm.prompt import PromptBuilder
 from backend.retrieval.vector_search import SearchResult
 from backend.logging_config import get_logger
@@ -23,7 +25,7 @@ class LLMGenerator:
     Generates answers using LLM providers.
 
     Supports:
-        - Ollama (local): deepseek-coder:latest, llama3:8b, qwen2.5:7b, etc.
+        - Ollama (local): qwen2.5:3b, llama3:8b, qwen2.5:7b, etc.
         - HuggingFace Inference API: remote hosted models
         - Gemini (Google AI Studio API): gemini-1.5-flash-latest
 
@@ -57,20 +59,20 @@ class LLMGenerator:
         try:
             from langchain_google_genai import ChatGoogleGenerativeAI
 
-            # Retrieve API key directly from environment
-            api_key = os.environ.get("GEMINI_API_KEY")
+            api_key = self.settings.gemini_api_key or os.environ.get("GEMINI_API_KEY")
             if not api_key:
                 raise ValueError(
                     "GEMINI_API_KEY is required for Gemini provider. "
                     "Set it in your .env file or environment variables."
                 )
 
+            model = self.settings.gemini_model
             self._llm = ChatGoogleGenerativeAI(
-                model="gemini-1.5-flash-latest",
+                model=model,
                 temperature=0.1,
                 google_api_key=api_key,
             )
-            logger.info("Gemini LLM initialized: model=gemini-1.5-flash-latest")
+            logger.info(f"Gemini LLM initialized: model={model}")
         except ImportError:
             raise ImportError(
                 "langchain-google-genai is required for Gemini provider. "
@@ -160,6 +162,24 @@ class LLMGenerator:
             f"num_chunks={len(context_chunks)}"
         )
 
+        # Optional regex shortcuts for quarterly tables (disabled by default)
+        structured_answer = None
+        if self.settings.use_structured_financial_extractors:
+            structured_answer = try_structured_financial_answer(
+                question, context_chunks
+            )
+        if structured_answer:
+            sources = self.prompt_builder.extract_sources_from_chunks(context_chunks)
+            confidence = self._calculate_confidence(
+                context_chunks, structured_answer, question
+            )
+            logger.info("Answer from financial extractor (structured table)")
+            return {
+                "answer": structured_answer,
+                "sources": sources,
+                "confidence": min(1.0, max(confidence, 0.85)),
+            }
+
         # Build prompt
         system_prompt, user_prompt = self.prompt_builder.build_prompt(
             question, context_chunks
@@ -188,7 +208,7 @@ class LLMGenerator:
         sources = self.prompt_builder.extract_sources_from_chunks(context_chunks)
 
         # Calculate confidence score
-        confidence = self._calculate_confidence(context_chunks, answer)
+        confidence = self._calculate_confidence(context_chunks, answer, question)
 
         logger.info(
             f"Answer generated: length={len(answer)}, "
@@ -215,56 +235,65 @@ class LLMGenerator:
 
         return answer
 
-    def _calculate_confidence(
-        self,
-        context_chunks: list[SearchResult],
-        answer: str,
-    ) -> float:
-        """
-        Calculate a confidence score for the generated answer.
-
-        Based on:
-        - Average relevance of top context chunks
-        - Whether the answer indicates information was not found
-        - Number of sources cited
-
-        Args:
-            context_chunks: The context chunks used for generation.
-            answer: The generated answer text.
-
-        Returns:
-            Confidence score between 0.0 and 1.0.
-        """
-        if not context_chunks:
-            return 0.0
-
-        # Base confidence from average chunk relevance
-        top_chunks = context_chunks[:5]  # Use top 5 for confidence
-        avg_relevance = sum(c.score for c in top_chunks) / len(top_chunks)
-
-        # Penalty if the answer indicates no information found
-        no_info_phrases = [
+    def _is_refusal(self, answer: str) -> bool:
+        """Detect answers that ignore context or claim no access to documents."""
+        answer_lower = answer.lower()
+        refusal_phrases = [
+            "as an ai",
+            "i don't have access",
+            "i do not have access",
+            "i cannot access",
+            "external databases",
+            "my training data",
+            "i'm sorry, but",
             "information not found",
-            "not found in",
+            "not found in the uploaded",
             "unable to find",
             "no relevant information",
             "cannot determine",
             "not available in",
             "not mentioned in",
         ]
+        return any(phrase in answer_lower for phrase in refusal_phrases)
 
-        answer_lower = answer.lower()
-        if any(phrase in answer_lower for phrase in no_info_phrases):
-            avg_relevance *= 0.3  # Significant penalty
+    def _calculate_confidence(
+        self,
+        context_chunks: list[SearchResult],
+        answer: str,
+        question: str = "",
+    ) -> float:
+        """
+        Calculate a confidence score for the generated answer.
 
-        # Slight boost for more unique sources
+        Based on:
+        - Average relevance of top context chunks
+        - Whether the answer indicates information was not found or is a refusal
+        - Whether the answer contains figures/terms from the question domain
+        - Number of sources cited
+        """
+        if not context_chunks:
+            return 0.0
+
+        top_chunks = context_chunks[:5]
+        avg_relevance = sum(c.score for c in top_chunks) / len(top_chunks)
+
+        if self._is_refusal(answer):
+            return round(min(0.1, avg_relevance * 0.2), 4)
+
+        # Boost when answer cites concrete financial figures from context
+        has_numbers = bool(re.search(r"\$?\d{1,3}(?:,\d{3})+", answer))
+        cites_quarters = bool(re.search(r"\bQ[1-4]\b", answer, re.IGNORECASE))
+        if has_numbers and "revenue" in question.lower():
+            avg_relevance = min(1.0, avg_relevance + 0.35)
+        if has_numbers and cites_quarters:
+            avg_relevance = max(avg_relevance, 0.72)
+
         unique_sources = len(
             set(c.metadata.get("source_file", "") for c in context_chunks[:10])
         )
         source_boost = min(0.1, unique_sources * 0.02)
 
         confidence = min(1.0, max(0.0, avg_relevance + source_boost))
-
         return round(confidence, 4)
 
     def health_check(self) -> bool:

@@ -30,14 +30,20 @@ class Settings(BaseSettings):
 
     # ── Ollama ────────────────────────────────────────────────
     ollama_base_url: str = "http://localhost:11434"
-    ollama_model: str = "deepseek-coder:latest"
+    ollama_model: str = "llama3:8b"
 
     # ── HuggingFace ───────────────────────────────────────────
     hf_api_token: Optional[str] = None
     hf_model: str = "mistralai/Mistral-7B-Instruct-v0.2"
+    # ── Gemini (Google AI Studio — free tier available) ───────
+    gemini_api_key: Optional[str] = None
+    # Free-tier models: gemini-2.0-flash, gemini-1.5-flash, gemini-2.5-flash-preview
+    gemini_model: str = "gemini-2.0-flash"
+
 
     # ── LlamaParse ────────────────────────────────────────────
     llama_cloud_api_key: Optional[str] = None
+    llama_cloud_base_url: Optional[str] = None
 
     # ── Embedding Model ───────────────────────────────────────
     embedding_model: str = "BAAI/bge-small-en-v1.5"
@@ -49,6 +55,10 @@ class Settings(BaseSettings):
     # ── Chunking ──────────────────────────────────────────────
     chunk_size: int = 1000
     chunk_overlap: int = 200
+    # "semantic" = keep tables/sections intact; "character" = legacy splitter only
+    chunk_strategy: Literal["semantic", "character"] = "semantic"
+    # Optional regex shortcuts for quarterly reports (off = LLM answers from context)
+    use_structured_financial_extractors: bool = False
 
     # ── Retrieval ─────────────────────────────────────────────
     vector_search_weight: float = 0.7
